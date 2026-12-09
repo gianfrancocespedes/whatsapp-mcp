@@ -6,7 +6,9 @@
 
 💡 **Ejemplo de uso:** un agente revisa tu correo cada mañana y, si encuentra algo urgente, te avisa por WhatsApp.
 
-🧱 **Tecnologías:** Go, [whatsmeow](https://github.com/tulir/whatsmeow), PostgreSQL y OAuth 2.1 propio. Se despliega en Railway.
+🧱 **Tecnologías:** Go, [whatsmeow](https://github.com/tulir/whatsmeow), PostgreSQL y OAuth 2.1 propio.
+
+☁️ **Despliegue:** funciona en cualquier servidor o plataforma que ejecute Docker y tenga PostgreSQL (un VPS, Railway, Render, Fly.io, etc.). El repositorio incluye la configuración lista para Railway, que se usa como ejemplo.
 
 ## 📑 Índice
 
@@ -15,7 +17,7 @@
 - [🌐 Endpoints](#-endpoints)
 - [🔧 Variables de entorno](#-variables-de-entorno)
 - [💻 Desarrollo local](#-desarrollo-local)
-- [🚀 Despliegue en Railway](#-despliegue-en-railway)
+- [🚀 Despliegue](#-despliegue)
 - [🤖 Conectarlo a tu agente](#-conectarlo-a-tu-agente)
 - [🧯 Problemas frecuentes](#-problemas-frecuentes)
 - [🔐 Seguridad](#-seguridad)
@@ -48,7 +50,7 @@ Son las acciones que el agente puede usar:
 | `/mcp` | Endpoint MCP (Streamable HTTP). Requiere token OAuth. |
 | `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server` | Metadatos OAuth, para que el cliente MCP descubra cómo autorizarse. |
 | `/register`, `/authorize`, `/token` | Servidor OAuth: registro de clientes, página de contraseña y emisión de tokens. |
-| `/health` | Healthcheck de Railway. Solo depende de la base de datos. |
+| `/health` | Healthcheck para la plataforma de despliegue. Solo depende de la base de datos. |
 | `/health/whatsapp` | 200 si se puede enviar y 503 si no. Pensado para monitoreo externo. |
 
 ## 🔧 Variables de entorno
@@ -60,7 +62,7 @@ Son las acciones que el agente puede usar:
 | `WA_RECIPIENT` | ✅ | Tu número, con el mismo formato. |
 | `OAUTH_PASSWORD` | ✅ | Contraseña de la página de autorización. **Mínimo 32 caracteres**; genérala con `openssl rand -base64 24`. |
 | `PUBLIC_BASE_URL` | ✅ | URL pública, sin barra final (p. ej. `https://mi-app.up.railway.app`). |
-| `PORT` | — | Puerto de escucha (por defecto `8080`; Railway lo inyecta). |
+| `PORT` | — | Puerto de escucha (por defecto `8080`; muchas plataformas lo inyectan). |
 | `WA_MAX_MESSAGE_LENGTH` | — | Largo máximo de un mensaje (por defecto `4096`). |
 | `OAUTH_EXTRA_REDIRECT_URIS` | — | Redirect URIs adicionales, separadas por comas. **Solo para pruebas locales**; vacía en producción. |
 
@@ -97,11 +99,21 @@ Son las acciones que el agente puede usar:
 3. Se abrirá la página de autorización: escribe `OAUTH_PASSWORD`.
 4. Llama a `whatsapp_pair` y escribe el código en el teléfono del bot ([cómo hacerlo](#-conectarlo-a-tu-agente)). Después, prueba `whatsapp_status` y `send_whatsapp_message`.
 
-## 🚀 Despliegue en Railway
+## 🚀 Despliegue
+
+Puedes desplegarlo donde prefieras. Lo único que necesita es:
+
+- 🐳 **Ejecutar la imagen Docker** del `Dockerfile` (o el binario compilado con `go build ./cmd/server`).
+- 🐘 **Una base PostgreSQL** accesible con `DATABASE_URL`.
+- 🔒 **Una URL pública con HTTPS,** que es la que va en `PUBLIC_BASE_URL`. Los clientes MCP exigen HTTPS; si tu servidor no lo da, ponle delante un proxy como Caddy o Nginx.
+- 1️⃣ **Una sola instancia siempre encendida:** sin réplicas ni «dormir» el servicio, porque se cae la conexión con WhatsApp. Si dos instancias coinciden, el advisory lock de PostgreSQL impide que ambas usen la sesión.
+- ❤️ **Opcional:** usar `/health` como healthcheck.
+
+### Ejemplo con Railway
 
 1. 📦 **Crea el proyecto:** *New Project → Deploy from GitHub repo* y elige este repositorio. Railway detecta el `Dockerfile` y `railway.json`.
 2. 🐘 **Añade PostgreSQL:** dentro del proyecto, *New → Database → PostgreSQL*.
-3. 🌍 **Genera el dominio público:** en el servicio del backend, *Settings → Networking → Generate Domain*. Los clientes MCP exigen HTTPS, y Railway ya lo da así.
+3. 🌍 **Genera el dominio público:** en el servicio del backend, *Settings → Networking → Generate Domain*. Railway ya lo da con HTTPS.
 4. 🔧 **Configura las variables** en *Variables* del servicio del backend:
    - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (referencia al servicio de Postgres).
    - `PUBLIC_BASE_URL` = `https://${{RAILWAY_PUBLIC_DOMAIN}}`.
