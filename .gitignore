@@ -1,0 +1,18 @@
+# Binarios
+/bin/
+/server
+*.exe
+
+# Variables de entorno locales (contienen secretos)
+.env
+.env.*
+!.env.example
+
+# Editores y SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Cobertura de tests
+coverage.out
