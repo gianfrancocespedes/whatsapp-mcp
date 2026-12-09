@@ -37,7 +37,7 @@ type clientFactory func(ctx context.Context) (waClient, error)
 
 type realClient struct{ *whatsmeow.Client }
 
-func (c realClient) StoredID() *types.JID                     { return c.Store.ID }
+func (c realClient) StoredID() *types.JID                    { return c.Store.ID }
 func (c realClient) DeleteSession(ctx context.Context) error { return c.Store.Delete(ctx) }
 
 // NewStore prepara el sqlstore de whatsmeow sobre db (dialecto postgres) y aplica sus migraciones.
@@ -58,6 +58,11 @@ func realFactory(container *sqlstore.Container, log *slog.Logger) clientFactory 
 		if err != nil {
 			return nil, fmt.Errorf("leyendo la sesión de WhatsApp: %w", err)
 		}
-		return realClient{whatsmeow.NewClient(device, newWALogger(log, "client"))}, nil
+		cli := whatsmeow.NewClient(device, newWALogger(log, "client"))
+		// No se descarga el historial de chats que el teléfono envía al vincular: el bot
+		// solo envía a un destinatario fijo y no necesita conversaciones, contactos ni
+		// claves de otros chats. whatsmeow sigue confirmando la recepción al teléfono.
+		cli.ManualHistorySyncDownload = true
+		return realClient{cli}, nil
 	}
 }

@@ -118,14 +118,14 @@ func (s *Server) handleASMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	base := s.cfg.PublicBaseURL
 	writeJSON(w, http.StatusOK, map[string]any{
-		"issuer":                                base,
-		"authorization_endpoint":                base + "/authorize",
-		"token_endpoint":                        base + "/token",
-		"registration_endpoint":                 base + "/register",
-		"response_types_supported":              []string{"code"},
-		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
-		"code_challenge_methods_supported":      []string{"S256"},
-		"token_endpoint_auth_methods_supported": []string{"none"},
+		"issuer":                                         base,
+		"authorization_endpoint":                         base + "/authorize",
+		"token_endpoint":                                 base + "/token",
+		"registration_endpoint":                          base + "/register",
+		"response_types_supported":                       []string{"code"},
+		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
+		"code_challenge_methods_supported":               []string{"S256"},
+		"token_endpoint_auth_methods_supported":          []string{"none"},
 		"authorization_response_iss_parameter_supported": true,
 	})
 }
@@ -242,9 +242,9 @@ func (s *Server) parseAuthz(ctx context.Context, v url.Values) (*authzRequest, e
 }
 
 type authorizePage struct {
-	Fatal, Error                                             string
+	Fatal, Error                                            string
 	ClientName, ClientID, RedirectURI, CodeChallenge, State string
-	Resource                                                 string
+	Resource                                                string
 }
 
 func (s *Server) handleAuthorizeGet(w http.ResponseWriter, r *http.Request) {
