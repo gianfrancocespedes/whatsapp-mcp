@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: whatsapp
       POSTGRES_DB: whatsapp
     ports:
-      - "5432:5432"
+      - "55432:5432" # 55432 para no chocar con un PostgreSQL local
     volumes:
       - pgdata:/var/lib/postgresql/data
       # Crea también la base "whatsapp_test" para los tests de integración.
