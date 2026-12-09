@@ -78,7 +78,7 @@ WhatsApp (número secundario) ──► WhatsApp del usuario
 - **PKCE obligatorio con `S256`.** Se rechazan `plain` y las peticiones sin `code_challenge`.
 - **401 con descubrimiento.** Toda petición al endpoint MCP sin un token válido responde `401` con la cabecera `WWW-Authenticate: Bearer resource_metadata="<PUBLIC_BASE_URL>/.well-known/oauth-protected-resource"`, para que Claude encuentre los metadatos.
 - **Parámetro `resource` (RFC 8707).** Se valida contra `<PUBLIC_BASE_URL>/mcp` en la autorización y en la emisión del token. El token queda ligado a ese recurso y el middleware lo verifica.
-- **Redirect URIs permitidas en el registro dinámico.** Solo se aceptan `https://claude.ai/api/mcp/auth_callback` y `https://claude.com/api/mcp/auth_callback`. Cualquier otra se rechaza.
+- **Redirect URIs permitidas en el registro dinámico.** Solo se aceptan `https://claude.ai/api/mcp/auth_callback` y `https://claude.com/api/mcp/auth_callback`, más las que se indiquen en `OAUTH_EXTRA_REDIRECT_URIS` para pruebas locales. Cualquier otra se rechaza.
 - **Tokens guardados como hash** (SHA-256), nunca en claro.
 - **Vigencias:** el código de autorización es de un solo uso y caduca en unos 5 minutos. El access token dura poco (por ejemplo, 1 hora) y el refresh token se rota en cada uso.
 - **Metadatos del servidor de autorización:** declaran `code_challenge_methods_supported: ["S256"]`, `grant_types_supported: ["authorization_code", "refresh_token"]` y `token_endpoint_auth_methods_supported: ["none"]`, porque Claude es un cliente público.
@@ -141,6 +141,7 @@ Nombres propuestos:
 | `OAUTH_PASSWORD` | Contraseña de la página de autorización OAuth. Aleatoria, de al menos 32 caracteres. | Manual (secreto) |
 | `PUBLIC_BASE_URL` | URL pública del servicio, usada en los metadatos de OAuth | Manual |
 | `WA_MAX_MESSAGE_LENGTH` | Largo máximo del texto de un mensaje (opcional, por defecto 4096) | Manual |
+| `OAUTH_EXTRA_REDIRECT_URIS` | Redirect URIs adicionales permitidas en el registro dinámico, separadas por comas (opcional). Solo para pruebas locales, por ejemplo con MCP Inspector. **Vacía en producción.** | Manual |
 
 Ningún secreto se guarda en el código ni en el repositorio.
 
