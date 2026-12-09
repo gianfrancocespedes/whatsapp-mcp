@@ -90,7 +90,7 @@ func run(log *slog.Logger) error {
 			errCh <- err
 			return
 		}
-		m := whatsapp.New(container, whatsapp.Options{
+		m := whatsapp.New(container, database.SQLDB, whatsapp.Options{
 			Sender:           cfg.WASender,
 			Recipient:        cfg.WARecipient,
 			MaxMessageLength: cfg.MaxMessageLength,

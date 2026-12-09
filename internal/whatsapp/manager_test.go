@@ -136,6 +136,14 @@ type harness struct {
 	// configuración del próximo cliente creado
 	nextStoredID *types.JID
 	onWhatsApp   bool
+	purges       int
+	purgeErr     error
+}
+
+func (h *harness) purgeCount() int {
+	h.cmu.Lock()
+	defer h.cmu.Unlock()
+	return h.purges
 }
 
 func newHarness(t *testing.T) *harness {
@@ -150,7 +158,13 @@ func newHarness(t *testing.T) *harness {
 		return c, nil
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h.m = newManager(factory, Options{Sender: sender, Recipient: recipient, MaxMessageLength: 20}, log)
+	purge := func(context.Context) (int, error) {
+		h.cmu.Lock()
+		defer h.cmu.Unlock()
+		h.purges++
+		return 17, h.purgeErr
+	}
+	h.m = newManager(factory, purge, Options{Sender: sender, Recipient: recipient, MaxMessageLength: 20}, log)
 	h.m.now = func() time.Time { return h.now }
 	t.Cleanup(h.m.Shutdown)
 	return h
@@ -483,4 +497,64 @@ func TestConcurrentPairCallsShareCode(t *testing.T) {
 	if n := h.client().pairCalls; n != 1 {
 		t.Errorf("PairPhone se llamó %d veces", n)
 	}
+}
+
+func TestPurgeOnStartOnlyWithoutSession(t *testing.T) {
+	h := newHarness(t)
+	h.start(t)
+	if n := h.purgeCount(); n != 1 {
+		t.Errorf("arranque sin sesión: limpieza llamada %d veces, se esperaba 1", n)
+	}
+
+	h2 := newHarness(t)
+	own := types.NewJID(sender, types.DefaultUserServer)
+	h2.nextStoredID = &own
+	h2.start(t)
+	if n := h2.purgeCount(); n != 0 {
+		t.Errorf("arranque con sesión: limpieza llamada %d veces, se esperaba 0", n)
+	}
+}
+
+func TestLogoutPurgesData(t *testing.T) {
+	h := newHarness(t)
+	h.start(t)
+	h.pairAndConnect(t)
+	before := h.purgeCount()
+
+	msg, err := h.m.Logout(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.purgeCount() != before+1 {
+		t.Errorf("la limpieza no se ejecutó al cerrar sesión")
+	}
+	if !strings.Contains(msg, "Se borraron todos los datos") {
+		t.Errorf("mensaje = %q", msg)
+	}
+}
+
+func TestLogoutReportsPurgeFailure(t *testing.T) {
+	h := newHarness(t)
+	h.start(t)
+	h.pairAndConnect(t)
+	h.purgeErr = errors.New("base caída")
+	msg, err := h.m.Logout(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, "Aviso") {
+		t.Errorf("el mensaje debería avisar del fallo de limpieza: %q", msg)
+	}
+	if h.m.Status().State != StateUnpaired {
+		t.Error("la sesión debería quedar cerrada aunque falle la limpieza")
+	}
+}
+
+func TestRemoteLogoutPurgesData(t *testing.T) {
+	h := newHarness(t)
+	h.start(t)
+	h.pairAndConnect(t)
+	before := h.purgeCount()
+	h.client().dispatch(&events.LoggedOut{Reason: events.ConnectFailureLoggedOut})
+	waitFor(t, func() bool { return h.purgeCount() == before+1 && h.numClients() == 2 })
 }

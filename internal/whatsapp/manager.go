@@ -4,6 +4,7 @@ package whatsapp
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -84,6 +85,7 @@ type Manager struct {
 	opts      Options
 	log       *slog.Logger
 	newClient clientFactory
+	purge     purgeFunc
 	now       func() time.Time
 
 	opMu sync.Mutex
@@ -105,18 +107,21 @@ type Manager struct {
 	recipientInvalid bool
 }
 
-// New crea un Manager sobre el sqlstore de whatsmeow. Hay que llamar a Start
-// después de obtener el advisory lock de instancia.
-func New(container *sqlstore.Container, opts Options, log *slog.Logger) *Manager {
-	return newManager(realFactory(container, log), opts, log)
+// New crea un Manager sobre el sqlstore de whatsmeow. db es la misma base del
+// sqlstore y se usa para vaciar los datos de WhatsApp al cerrar la sesión. Hay que
+// llamar a Start después de obtener el advisory lock de instancia.
+func New(container *sqlstore.Container, db *sql.DB, opts Options, log *slog.Logger) *Manager {
+	purge := func(ctx context.Context) (int, error) { return PurgeStore(ctx, db) }
+	return newManager(realFactory(container, log), purge, opts, log)
 }
 
-func newManager(factory clientFactory, opts Options, log *slog.Logger) *Manager {
+func newManager(factory clientFactory, purge purgeFunc, opts Options, log *slog.Logger) *Manager {
 	opts.setDefaults()
 	return &Manager{
 		opts:      opts,
 		log:       log.With("component", "whatsapp"),
 		newClient: factory,
+		purge:     purge,
 		now:       time.Now,
 		ctx:       context.Background(),
 		state:     StateWaitingLock,
@@ -153,8 +158,22 @@ func (m *Manager) Start(ctx context.Context) error {
 		m.log.Info("sesión de WhatsApp encontrada; conectando")
 		go m.connectWithRetry(ctx, cli)
 	} else {
+		// Sin sesión no debe quedar ningún dato de WhatsApp (p. ej. restos de una
+		// desvinculación ocurrida con el servidor apagado).
+		_ = m.purgeData(ctx, "arranque sin sesión")
 		m.log.Warn("WhatsApp sin vincular; usa la herramienta whatsapp_pair")
 	}
+	return nil
+}
+
+// purgeData vacía todos los datos de WhatsApp guardados. Solo con la sesión cerrada.
+func (m *Manager) purgeData(ctx context.Context, reason string) error {
+	n, err := m.purge(ctx)
+	if err != nil {
+		m.log.Error("no se pudieron borrar los datos de WhatsApp", "motivo", reason, "error", err)
+		return err
+	}
+	m.log.Info("datos de WhatsApp borrados", "motivo", reason, "tablas", n)
 	return nil
 }
 
@@ -248,6 +267,7 @@ func (m *Manager) handleRemoteLogout(cli waClient) {
 	if m.currentClient() != cli {
 		return
 	}
+	_ = m.purgeData(m.appCtx(), "sesión cerrada desde el teléfono o por WhatsApp")
 	if err := m.replaceClient(m.appCtx()); err != nil {
 		m.log.Error("no se pudo preparar un cliente nuevo tras el logout", "error", err)
 	}
@@ -412,10 +432,10 @@ func (m *Manager) Logout(ctx context.Context) (string, error) {
 		m.pairGen++
 		m.mu.Unlock()
 		m.log.Info("vinculación en curso cancelada por whatsapp_logout")
-		return "Se canceló la vinculación en curso. No había ninguna sesión activa.", nil
+		return withPurgeNote(ctx, m, "Se canceló la vinculación en curso. No había ninguna sesión activa."), nil
 	case StateUnpaired:
 		m.mu.Unlock()
-		return "No hay ninguna sesión de WhatsApp vinculada.", nil
+		return withPurgeNote(ctx, m, "No hay ninguna sesión de WhatsApp vinculada."), nil
 	}
 	cli := m.client
 	m.mu.Unlock()
@@ -431,10 +451,19 @@ func (m *Manager) Logout(ctx context.Context) (string, error) {
 		msg = "No se pudo avisar a WhatsApp, pero se borró la sesión local. Revisa «Dispositivos vinculados» en el teléfono del bot y elimina este dispositivo si sigue apareciendo. Para volver a vincular, usa whatsapp_pair."
 	}
 	m.log.Info("sesión de WhatsApp cerrada por whatsapp_logout")
+	msg = withPurgeNote(ctx, m, msg)
 	if err := m.replaceClient(ctx); err != nil {
 		return "", fmt.Errorf("sesión cerrada, pero no se pudo preparar un cliente nuevo: %w", err)
 	}
 	return msg, nil
+}
+
+// withPurgeNote vacía los datos de WhatsApp y añade el resultado al mensaje.
+func withPurgeNote(ctx context.Context, m *Manager, msg string) string {
+	if err := m.purgeData(ctx, "whatsapp_logout"); err != nil {
+		return msg + " Aviso: no se pudieron borrar todos los datos de WhatsApp guardados en el servidor; revisa los logs."
+	}
+	return msg + " Se borraron todos los datos de WhatsApp guardados en el servidor."
 }
 
 // Send envía un mensaje de texto al destinatario configurado.

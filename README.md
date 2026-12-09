@@ -13,7 +13,7 @@ Servidor MCP que permite a Claude enviarte mensajes de WhatsApp, ya sea desde un
 | `send_whatsapp_message` | Envía un texto a tu WhatsApp. |
 | `whatsapp_status` | Muestra si el bot está vinculado y conectado, y si hay una vinculación en curso. |
 | `whatsapp_pair` | Devuelve el código de 8 caracteres para vincular el teléfono del bot. Si se repite la llamada mientras el código sigue vigente, devuelve el mismo. |
-| `whatsapp_logout` | Cierra la sesión de WhatsApp o cancela la vinculación en curso. |
+| `whatsapp_logout` | Cierra la sesión de WhatsApp o cancela la vinculación en curso, y borra todos los datos de WhatsApp guardados en el servidor. |
 
 ## Endpoints
 
@@ -112,4 +112,6 @@ TEST_DATABASE_URL="postgres://whatsapp:whatsapp@localhost:55432/whatsapp_test?ss
 - **Riesgo de bloqueo:** whatsmeow no es una librería oficial y WhatsApp puede bloquear el número. Usa un **número secundario dedicado**, nunca el personal.
 - **Sin secretos en el repositorio:** todo va en variables de entorno.
 - **Tokens:** los tokens y códigos OAuth se guardan solo como hash SHA-256.
+- **Datos de WhatsApp mínimos:** no se descarga el historial de chats al vincular, y whatsmeow nunca guarda el texto de los mensajes. Sí se guardan la sesión, las claves de cifrado y los contactos que sincroniza WhatsApp.
+- **Limpieza al cerrar sesión:** al cerrar la sesión (con `whatsapp_logout`, desde el teléfono o por WhatsApp) se vacían todas las tablas de whatsmeow salvo la de versión del esquema. Las de OAuth se conservan, así el conector de Claude sigue autorizado.
 - **Endpoints públicos:** los healthchecks no exponen números de teléfono ni códigos.
