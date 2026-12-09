@@ -344,7 +344,7 @@ func (s *Server) renderAuthorize(w http.ResponseWriter, status int, p authorizeP
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 	w.WriteHeader(status)
 	if err := authorizeTmpl.Execute(w, p); err != nil {
 		s.log.Error("renderizando la página de autorización", "error", err)

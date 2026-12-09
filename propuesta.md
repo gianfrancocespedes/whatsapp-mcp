@@ -157,7 +157,7 @@ Ningún secreto se guarda en el código ni en el repositorio.
 - **Réplicas: 1.** Nunca escalar horizontalmente este servicio.
 - **Desactivar el solapamiento de despliegues** (`RAILWAY_DEPLOYMENT_OVERLAP_SECONDS=0`) y dejar un tiempo de drenaje (`RAILWAY_DEPLOYMENT_DRAINING_SECONDS`) suficiente para el apagado ordenado. El advisory lock protege igual si esta configuración falla.
 - No se necesitan volúmenes: todo el estado vive en PostgreSQL (en la fase 1; la fase 2 añade uno, ver §11.7).
-- **`railway.json` caduca.** Railway marcó «Config as Code» como obsoleto: los archivos existentes funcionan hasta el 1 de enero de 2027. Después, los ajustes de esta sección (healthcheck, réplicas, sleep, solapamiento, drenaje, política de reinicio) hay que configurarlos en el panel del servicio o con variables de entorno. El README los lista uno por uno.
+- **Sin `railway.json`.** Railway marcó «Config as Code» como obsoleto (deja de aplicarse el 1 de enero de 2027), así que el repositorio no lo incluye. Los ajustes de esta sección se configuran en el panel del servicio (sleep, réplicas, healthcheck, política de reinicio) o con variables de entorno (solapamiento y drenaje). El README los lista uno por uno.
 
 ## 7. Configuración en Claude
 

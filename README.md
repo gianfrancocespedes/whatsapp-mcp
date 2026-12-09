@@ -8,7 +8,9 @@
 
 🧱 **Tecnologías:** Go, [whatsmeow](https://github.com/tulir/whatsmeow), PostgreSQL y OAuth 2.1 propio.
 
-☁️ **Despliegue:** funciona en cualquier servidor o plataforma que ejecute Docker y tenga PostgreSQL (un VPS, Railway, Render, Fly.io, etc.). El repositorio incluye la configuración lista para Railway, que se usa como ejemplo.
+☁️ **Despliegue:** funciona en cualquier servidor o plataforma que ejecute Docker y tenga PostgreSQL (un VPS, Railway, Render, Fly.io, etc.). Más abajo hay una guía paso a paso para Railway, como ejemplo.
+
+> ℹ️ Proyecto **no oficial**, sin relación con WhatsApp ni con Meta. WhatsApp y su logo son marcas de Meta Platforms, Inc.; el logo se usa solo para identificar el servicio al que se conecta.
 
 ## 📑 Índice
 
@@ -52,6 +54,7 @@ Son las acciones que el agente puede usar:
 | `/register`, `/authorize`, `/token` | Servidor OAuth: registro de clientes, página de contraseña y emisión de tokens. |
 | `/health` | Healthcheck para la plataforma de despliegue. Solo depende de la base de datos. |
 | `/health/whatsapp` | 200 si se puede enviar y 503 si no. Pensado para monitoreo externo. |
+| `/favicon.ico`, `/icon.png` | Icono del servidor, para que los clientes lo muestren junto al conector. |
 
 ## 🔧 Variables de entorno
 
@@ -111,21 +114,22 @@ Puedes desplegarlo donde prefieras. Lo único que necesita es:
 
 ### Ejemplo con Railway
 
-1. 📦 **Crea el proyecto:** *New Project → Deploy from GitHub repo* y elige este repositorio. Railway detecta el `Dockerfile` y `railway.json`.
+1. 📦 **Crea el proyecto:** *New Project → Deploy from GitHub repo* y elige este repositorio. Railway detecta el `Dockerfile` y construye la imagen con él.
 2. 🐘 **Añade PostgreSQL:** dentro del proyecto, *New → Database → PostgreSQL*.
 3. 🌍 **Genera el dominio público:** en el servicio del backend, *Settings → Networking → Generate Domain*. Railway ya lo da con HTTPS.
 4. 🔧 **Configura las variables** en *Variables* del servicio del backend:
    - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}` (referencia al servicio de Postgres).
    - `PUBLIC_BASE_URL` = `https://${{RAILWAY_PUBLIC_DOMAIN}}`.
    - `WA_SENDER`, `WA_RECIPIENT` y `OAUTH_PASSWORD`.
+   - `RAILWAY_DEPLOYMENT_OVERLAP_SECONDS` = `0` y `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` = `20`, para que dos versiones no usen la misma sesión a la vez. Aunque esto fallara, el advisory lock de PostgreSQL lo impide.
    - `OAUTH_EXTRA_REDIRECT_URIS` **no** se define en producción.
-5. ⚙️ **Revisa los ajustes de despliegue** en *Settings*. `railway.json` ya los fija, pero conviene confirmarlos:
+5. ⚙️ **Ajusta el servicio** en *Settings*:
    - **Serverless / App Sleeping: desactivado.** Si el servicio se duerme, se cae la conexión con WhatsApp.
    - **Replicas: 1.** Nunca más de una.
-   - **Healthcheck path:** `/health`.
-   - **Overlap 0 s y draining 20 s,** para que dos versiones no usen la misma sesión a la vez. Aunque esto fallara, el advisory lock de PostgreSQL lo impide.
+   - **Healthcheck Path:** `/health`.
+   - **Restart Policy:** *On Failure*.
 
-   > ⚠️ Railway marcó «Config as Code» (`railway.json`) como obsoleto y solo lo aplicará hasta el **1 de enero de 2027**. Después, estos ajustes hay que configurarlos a mano en el panel.
+   > ℹ️ El repositorio no usa `railway.json`: Railway marcó «Config as Code» como obsoleto (deja de aplicarse el 1 de enero de 2027), así que estos ajustes se hacen en el panel y con variables.
 
 6. ✅ **Despliega y comprueba:** `https://<tu-dominio>/health` debe responder `200`. `/health/whatsapp` responderá `503` hasta que vincules WhatsApp.
 

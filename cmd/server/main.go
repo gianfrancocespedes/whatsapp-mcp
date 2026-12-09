@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gianfrancocespedes/whatsapp-mcp/internal/assets"
 	"github.com/gianfrancocespedes/whatsapp-mcp/internal/config"
 	"github.com/gianfrancocespedes/whatsapp-mcp/internal/db"
 	"github.com/gianfrancocespedes/whatsapp-mcp/internal/health"
@@ -58,6 +59,7 @@ func run(log *slog.Logger) error {
 	oauthSrv.Register(mux)
 	mux.Handle("/mcp", mcpserver.NewHandler(wa, oauthSrv.Verifier(), oauthSrv.ResourceMetadataURL(), version))
 	health.Register(mux, database, wa)
+	assets.Register(mux)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,

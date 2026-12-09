@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/gianfrancocespedes/whatsapp-mcp/internal/assets"
 	"github.com/gianfrancocespedes/whatsapp-mcp/internal/whatsapp"
 )
 
@@ -30,7 +31,8 @@ const instructions = `Este servidor envía mensajes de WhatsApp a un único dest
 // NewHandler devuelve el handler HTTP del endpoint MCP, protegido con Bearer token.
 // Si un token falta o no es válido, responde 401 con WWW-Authenticate y resource_metadata.
 func NewHandler(wa WhatsApp, verifier auth.TokenVerifier, resourceMetadataURL, version string) http.Handler {
-	server := mcp.NewServer(&mcp.Implementation{Name: "whatsapp-mcp", Title: "WhatsApp MCP", Version: version},
+	server := mcp.NewServer(&mcp.Implementation{Name: "whatsapp-mcp", Title: "WhatsApp MCP", Version: version,
+		Icons: []mcp.Icon{{Source: assets.IconDataURI(), MIMEType: "image/png", Sizes: []string{"250x251"}}}},
 		&mcp.ServerOptions{Instructions: instructions})
 	addTools(server, wa)
 
