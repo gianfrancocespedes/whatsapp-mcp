@@ -77,7 +77,7 @@ TEST_DATABASE_URL="postgres://whatsapp:whatsapp@localhost:55432/whatsapp_test?ss
    - `PUBLIC_BASE_URL` = `https://${{RAILWAY_PUBLIC_DOMAIN}}`.
    - `WA_SENDER`, `WA_RECIPIENT` y `OAUTH_PASSWORD`.
    - `OAUTH_EXTRA_REDIRECT_URIS` **no** se define en producción.
-5. **Revisa los ajustes de despliegue.** `railway.json` ya los fija, pero conviene confirmarlos en *Settings*:
+5. **Revisa los ajustes de despliegue.** `railway.json` ya los fija, pero conviene confirmarlos en *Settings*. Railway marcó «Config as Code» (`railway.json`) como obsoleto y solo lo aplicará hasta el 1 de enero de 2027; después, estos ajustes hay que configurarlos a mano en el panel:
    - **Serverless / App Sleeping: desactivado.** Si el servicio se duerme, se cae la conexión con WhatsApp.
    - **Replicas: 1.** Nunca más de una.
    - **Healthcheck path:** `/health`.

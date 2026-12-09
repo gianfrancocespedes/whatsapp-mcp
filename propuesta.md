@@ -156,7 +156,8 @@ Ningún secreto se guarda en el código ni en el repositorio.
 - Healthcheck apuntando a `/health`, que solo depende de la base de datos.
 - **Réplicas: 1.** Nunca escalar horizontalmente este servicio.
 - **Desactivar el solapamiento de despliegues** (`RAILWAY_DEPLOYMENT_OVERLAP_SECONDS=0`) y dejar un tiempo de drenaje (`RAILWAY_DEPLOYMENT_DRAINING_SECONDS`) suficiente para el apagado ordenado. El advisory lock protege igual si esta configuración falla.
-- No se necesitan volúmenes: todo el estado vive en PostgreSQL.
+- No se necesitan volúmenes: todo el estado vive en PostgreSQL (en la fase 1; la fase 2 añade uno, ver §11.7).
+- **`railway.json` caduca.** Railway marcó «Config as Code» como obsoleto: los archivos existentes funcionan hasta el 1 de enero de 2027. Después, los ajustes de esta sección (healthcheck, réplicas, sleep, solapamiento, drenaje, política de reinicio) hay que configurarlos en el panel del servicio o con variables de entorno. El README los lista uno por uno.
 
 ## 7. Configuración en Claude
 
@@ -185,14 +186,188 @@ Ningún secreto se guarda en el código ni en el repositorio.
 
 - Rate limit general de las herramientas MCP. El bloqueo por intentos fallidos de la página de autorización sí está incluido; ver §4.2.
 - Envío de imágenes, documentos u otros archivos.
-- Recepción y respuesta de mensajes entrantes (base para un futuro chatbot).
+- Recepción y respuesta de mensajes entrantes: se aborda en la fase 2 (§11), como modo opcional.
 - Página de administración para re-vincular WhatsApp desde el navegador (cubierto por las herramientas MCP de vinculación).
 
 ## 10. Próximos pasos
 
-1. Conseguir el número secundario para el bot.
-2. Definir la estructura del proyecto y los paquetes.
-3. Implementar los componentes (configuración, base de datos, WhatsApp, OAuth, MCP, health).
+1. ~~Conseguir el número secundario para el bot.~~ Hay un número de prueba; falta el definitivo para producción.
+2. ~~Definir la estructura del proyecto y los paquetes.~~ Hecho.
+3. ~~Implementar los componentes (configuración, base de datos, WhatsApp, OAuth, MCP, health).~~ Hecho y probado en local con el número de prueba: vinculación, envío, reinicio, logout con limpieza y dos instancias.
 4. Desplegar en Railway.
 5. Agregar el conector en Claude, vincular WhatsApp desde el MCP y hacer pruebas.
 6. Configurar la tarea programada de alertas.
+7. Diseñar e implementar la fase 2 (§11).
+
+## 11. Fase 2: chatbot con Claude Code (opcional)
+
+### 11.1 Objetivo
+
+Que el usuario pueda **escribirle al bot por WhatsApp y recibir respuesta de Claude**, con acceso a sus conectores de claude.ai (Gmail, Notion, Google Calendar, Google Drive…). Es un **modo opcional**: quien despliegue el repositorio solo para enviar mensajes sigue usando la versión ligera, sin descargar nada adicional.
+
+### 11.2 Decisiones
+
+| Tema | Decisión | Motivo |
+|---|---|---|
+| Motor | **Claude Code sin interfaz** (`claude -p`) dentro del contenedor | Funciona con la suscripción de claude.ai. Es oficial y tiene acceso a los conectores. |
+| API de Claude | No se usa | Se paga por uso, aparte de la suscripción, y no tiene acceso a los conectores de claude.ai. |
+| Automatizar claude.ai o Claude Desktop con un navegador | Descartado | Va contra los términos de uso (acceso automatizado) y arriesga la suspensión de la cuenta. Además es frágil, y Claude Desktop no existe para Linux. |
+| Autenticación de Claude Code | **Inicio de sesión con la cuenta de claude.ai**, no `claude setup-token` | La documentación de Claude Code indica que el token de `setup-token` *«can't […] fetch claude.ai connectors»*. Los conectores solo se cargan con el inicio de sesión de la suscripción. |
+| Inicio de sesión en el servidor | **Desde el MCP** (y renovación por WhatsApp) | Mismo patrón que `whatsapp_pair`: el servidor lanza el inicio de sesión, devuelve el enlace y recibe el código. |
+| Activación | **Una variable, `BOT_ENABLED`**, leída al construir y al ejecutar | Cambiar la variable y redesplegar basta para pasar de un modo a otro. |
+| Remitente aceptado | **Solo `WA_RECIPIENT`** | El bot responde únicamente al usuario. Ignora grupos, otros chats y los mensajes propios. |
+
+### 11.3 Validación realizada (prueba local en Docker, 8 de diciembre de 2026)
+
+Se validó con un contenedor aislado (Node 22 + Claude Code 2.1.337) y un volumen para la configuración:
+
+| Punto | Resultado |
+|---|---|
+| `claude auth login` lanzado desde un programa, **sin terminal** | ✅ Imprime el enlace y espera el código por la entrada estándar («Paste code here if prompted >»). No hace falta una pseudo-terminal. |
+| Enviar el código desde fuera (por una tubería) | ✅ «Login successful» |
+| Estado consultable | ✅ `claude auth status --json` devuelve `loggedIn`, `authMethod` (`claude.ai`), `subscriptionType` y `loginExpiresAt` |
+| Conectores en el contenedor | ✅ `claude mcp list`: Notion, Gmail, Google Calendar y Google Drive conectados |
+| `claude -p` usando conectores | ✅ Llamó a Notion y Gmail (solo lectura) y respondió bien en ~5 s |
+| Persistencia | ✅ La sesión sobrevivió a recrear el contenedor con el mismo volumen |
+| Vigencia de la sesión | ~4 semanas (`loginExpiresAt`) |
+| Carga de conectores tras arrancar | Se cargan en segundo plano: en un arranque Notion tardó unos segundos en aparecer |
+
+El contenedor, el volumen y la imagen de prueba se eliminaron después de cerrar la sesión.
+
+### 11.4 Arquitectura
+
+```
+WhatsApp del usuario
+      │ mensaje
+      ▼
+whatsmeow (conexión existente)
+      │ filtro: chat 1:1, remitente = WA_RECIPIENT (número o LID), solo texto
+      ▼
+Cola secuencial (un mensaje a la vez)
+      │ marca como leído y muestra "escribiendo…"
+      ▼
+claude -p "<mensaje>" --resume <conversación> --output-format json
+         --append-system-prompt <instrucciones> --allowedTools <lista>
+      │ (sesión de claude.ai en el volumen → conectores disponibles)
+      ▼
+Respuesta → WhatsApp (dividida si supera el máximo)
+```
+
+### 11.5 Componentes
+
+**Mensajes entrantes**
+- Se procesa `events.Message` de whatsmeow solo si:
+  - es un chat individual (no grupo, ni estado, ni canal);
+  - no es un mensaje propio;
+  - el remitente es `WA_RECIPIENT`, comparando por número y por LID (WhatsApp puede identificar al remitente por cualquiera de los dos);
+  - y es texto (`conversation` o `extendedTextMessage`).
+- Todo lo demás se ignora sin guardarse. A un mensaje del destinatario que no sea texto (audio, imagen) se le responde que por ahora solo se admite texto.
+- Cola secuencial con límite de tamaño. Los mensajes que llegan mientras Claude responde esperan su turno.
+- Comando `/nuevo`: empieza una conversación limpia (descarta el `session_id` guardado).
+
+**Invocación de Claude Code**
+- Se ejecuta `claude -p` como proceso hijo, con tiempo máximo por respuesta (por ejemplo, 3 minutos).
+- `--output-format json`: de la salida se toman `result`, `session_id`, `is_error` y `permission_denials`.
+- `--resume <session_id>` mantiene el hilo. En PostgreSQL se guarda solo el `session_id` de la conversación activa; el historial lo gestiona Claude Code en su carpeta del volumen.
+- `--append-system-prompt`: instrucciones del bot. Responder breve y en formato apto para WhatsApp, usar el idioma del usuario y no ejecutar acciones de escritura sin confirmación.
+- `--allowedTools`: lista blanca configurable (§11.6).
+- Respuestas de más de `WA_MAX_MESSAGE_LENGTH` caracteres se dividen en varios mensajes.
+- Mientras Claude trabaja, se envía el estado «escribiendo…» (`SendChatPresence`).
+
+**Inicio de sesión de Claude Code**
+
+| Herramienta MCP | Función |
+|---|---|
+| `claude_login_start` | Lanza `claude auth login --claudeai` en segundo plano y devuelve el enlace de autorización. Si ya hay un inicio de sesión en curso, devuelve el mismo enlace. |
+| `claude_login_finish` | Recibe el código que muestra claude.ai tras autorizar y se lo pasa al proceso que espera. Confirma con `claude auth status`. |
+| `claude_status` | Indica si hay sesión, con qué tipo de suscripción, cuándo caduca y si los conectores cargaron. |
+| `claude_logout` | Cierra la sesión de Claude Code en el servidor (`claude auth logout`). |
+
+- Máquina de estados con mutex, como en la vinculación de WhatsApp: sin sesión, iniciando y con sesión. El proceso de inicio de sesión se cancela si no se completa en unos minutos.
+- **Renovación por WhatsApp:** unos días antes de `loginExpiresAt`, el bot avisa al usuario y le manda el enlace; el usuario responde con el código. Si la sesión ya caducó, el bot responde a cualquier mensaje con el enlace de inicio de sesión en lugar de fallar en silencio.
+- `/health` añade el estado de la sesión de Claude Code como dato informativo, sin afectar al código de respuesta. `/health/bot` responde 503 si el bot está activado pero sin sesión.
+
+**Conectores tras el arranque**
+- Claude Code carga los conectores en segundo plano. Antes de atender el primer mensaje tras arrancar, el servidor espera a que `claude mcp list` los muestre, con un tiempo máximo. Si un conector no aparece, la respuesta lo indica.
+
+### 11.6 Seguridad
+
+- **El servidor guarda una sesión de la cuenta de claude.ai** con acceso a los conectores (correo, Notion, etc.). El volumen y el servicio deben protegerse como un equipo desbloqueado del usuario. `claude_logout` y la desvinculación desde claude.ai permiten revocarla.
+- **Herramientas en lista blanca** (`BOT_ALLOWED_TOOLS`):
+  - Por defecto, solo herramientas de lectura de los conectores (buscar y leer correos, buscar y leer páginas de Notion, ver el calendario).
+  - Las de escritura (enviar o borrar correos, editar Notion) se habilitan explícitamente. Aun así, deben pedir confirmación al usuario por WhatsApp antes de ejecutarse.
+  - **Nunca** se habilitan `Bash`, `Write`, `Edit` ni herramientas que toquen el sistema de archivos del servidor.
+- **Inyección de instrucciones (prompt injection):** un correo, una página o un texto reenviado puede contener instrucciones dirigidas a Claude. Las instrucciones del bot indican tratar ese contenido como datos, y la lista blanca limita el daño posible.
+- **Límites:** máximo de mensajes por hora, tamaño máximo de la cola y tiempo máximo por respuesta, para evitar bucles y consumo excesivo del plan.
+- **Herramientas de login protegidas por el OAuth existente.** Además, completar el inicio de sesión exige autorizar con la cuenta de claude.ai, y el código es de un solo uso.
+
+### 11.7 Despliegue
+
+**Un solo Dockerfile, elegido por `BOT_ENABLED`:**
+
+```dockerfile
+ARG BOT_ENABLED=false
+FROM golang:1.26 AS build
+# … compila el binario …
+
+FROM gcr.io/distroless/static-debian12:nonroot AS runtime-false   # ~40 MB
+COPY --from=build /out/server /server
+ENTRYPOINT ["/server"]
+
+FROM node:22-bookworm-slim AS runtime-true                         # ~300 MB
+RUN npm install -g @anthropic-ai/claude-code
+COPY --from=build /out/server /server
+ENTRYPOINT ["/server"]
+
+FROM runtime-${BOT_ENABLED}
+```
+
+- **En la construcción:** Railway pone las variables del servicio a disposición de la construcción si el Dockerfile las declara con `ARG`. Con `BOT_ENABLED=false` no se descargan Node.js ni Claude Code.
+- **En la ejecución:** el servidor lee `BOT_ENABLED`. Si vale `true` pero falta Claude Code en la imagen, registra un error claro («redespliega para reconstruir la imagen») y sigue en modo solo envío, sin caerse.
+- **Volumen** (solo en modo bot):
+  - Se monta en `/data` y se usa `CLAUDE_CONFIG_DIR=/data/claude`, para que la sesión y el historial de Claude Code sobrevivan a los redespliegues.
+  - Railway monta los volúmenes como `root` y al arrancar, no durante la construcción. Por eso la imagen del bot corre como root, o se define `RAILWAY_RUN_UID=0`.
+- **Acceso de emergencia:** `railway ssh` abre una terminal en el contenedor (requiere registrar una clave SSH), por si hubiera que iniciar sesión o diagnosticar a mano.
+- **Desarrollo local:** `docker build .` genera la imagen ligera y `docker build --build-arg BOT_ENABLED=true .` la del bot.
+
+### 11.8 Nuevas variables de entorno (solo modo bot)
+
+| Variable | Descripción | Por defecto |
+|---|---|---|
+| `BOT_ENABLED` | Activa el modo bot, en la construcción y en la ejecución | `false` |
+| `CLAUDE_CONFIG_DIR` | Carpeta de configuración y sesión de Claude Code (en el volumen) | `/data/claude` |
+| `BOT_ALLOWED_TOOLS` | Lista blanca de herramientas que puede usar Claude | Solo lectura de conectores |
+| `BOT_SYSTEM_PROMPT` | Instrucciones adicionales para el bot | Instrucciones base |
+| `BOT_MAX_MESSAGES_PER_HOUR` | Límite de mensajes atendidos por hora | `30` |
+| `BOT_RESPONSE_TIMEOUT` | Tiempo máximo por respuesta | `3m` |
+| `BOT_LOGIN_RENEW_DAYS` | Días de antelación para avisar de la caducidad de la sesión | `3` |
+
+### 11.9 Riesgos y pendientes
+
+| Riesgo o pendiente | Mitigación o acción |
+|---|---|
+| **Términos de uso.** La documentación revisada no confirma si una suscripción Pro o Max puede usarse para un bot siempre encendido. | Revisar los términos vigentes antes de activarlo. Uso estrictamente personal. |
+| **Límites del plan.** El bot consume los mismos límites de uso que claude.ai. | Límite de mensajes por hora. Avisar al usuario si Claude Code informa que se alcanzó el límite. |
+| **Caducidad de la sesión** (~4 semanas). | Aviso previo y renovación por WhatsApp o MCP. |
+| **Cambios en la CLI de Claude Code** (formato de salida, textos del inicio de sesión). | Fijar la versión de Claude Code en la imagen y actualizarla a propósito. Detectar el enlace con una expresión regular y comprobar el resultado con `claude auth status --json`, no con textos. |
+| **Inyección de instrucciones.** | Lista blanca de herramientas, confirmación para escrituras e instrucciones del bot (§11.6). |
+| **Imagen más pesada y respuesta más lenta** (~5 s o más por mensaje). | Aceptado: es el precio del modo bot, y el modo solo envío no se ve afectado. |
+| **Pendiente:** Railway no documenta si un `ARG` declarado antes del primer `FROM` (el usado en `FROM runtime-${BOT_ENABLED}`) recibe la variable del servicio. | Probarlo en el primer despliegue del modo bot. Si no funciona, hay dos alternativas documentadas: `RAILWAY_DOCKERFILE_PATH=Dockerfile.bot`, o declarar el `ARG` dentro de una etapa e instalar Claude Code con un `RUN` condicional (la imagen ligera crecería un poco). |
+| **Pendiente:** Railway no documenta si al cambiar una variable el redespliegue reconstruye la imagen o reutiliza la anterior. | La comprobación al arrancar detecta el desajuste y lo informa. Si ocurre, forzar una reconstrucción desde el panel. Por la semántica de Docker, un `ARG` con otro valor invalida la caché de las capas que dependen de él. |
+| **Pendiente:** Railway no documenta si usa BuildKit, que es lo que permite saltarse las etapas que no se usan. | Indicio a favor: admite `RUN --mount=type=cache`, propio de BuildKit. Verificarlo en el primer despliegue mirando qué etapas se construyen. |
+
+### 11.10 Fuera de alcance de la fase 2
+
+- Audios, imágenes y documentos entrantes (más adelante: Claude puede leer imágenes; los audios requieren transcripción).
+- Varios usuarios o grupos.
+- Respuestas en paralelo (se atiende un mensaje a la vez).
+
+### 11.11 Pasos
+
+1. Revisar los términos de uso de la suscripción para este uso.
+2. Dockerfile con `BOT_ENABLED` y probarlo en Railway (los tres pendientes de §11.9).
+3. Inicio de sesión de Claude Code por MCP (`claude_login_*`) y estado en `/health`.
+4. Recepción de mensajes con filtro de remitente, cola y límites.
+5. Invocación de `claude -p` con lista blanca, instrucciones y continuidad de la conversación.
+6. Renovación de la sesión por WhatsApp.
+7. Pruebas en local con Docker y después en Railway.
